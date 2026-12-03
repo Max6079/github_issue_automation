@@ -129,29 +129,84 @@ Every handler prints a single JSON document on stdout.
 
 ## Pipeline Overview
 
-```
-┌─────────────┐     ┌──────────────┐     ┌─────────────┐
-│   Fetch     │────▶│   Analyze    │────▶│  Research   │
-│  Issues     │     │   & Plan     │     │  (parallel) │
-└─────────────┘     └──────────────┘     └─────────────┘
-                                                │
-                                                ▼
-┌─────────────┐     ┌──────────────┐     ┌─────────────┐
-│    PR       │◀────│  Aggregate   │◀────│  Optimize   │
-│  Create     │     │   & Test     │     │             │
-└─────────────┘     └──────────────┘     └─────────────┘
-                                                ▲
-                                                │
-┌─────────────┐     ┌──────────────┐     ┌─────────────┐
-│             │     │   Verify     │◀────│  Implement  │
-│             │     │  (build/test)│     │  + Refine   │
-│             │     └──────────────┘     └─────────────┘
-│             │            │                    ▲
-│             │            ▼                    │
-│             │     ┌──────────────┐            │
-│             │     │   Review     │────────────┘
-│             │     │ (critic)     │     (max 2 rounds)
-└─────────────┘     └──────────────┘
+```mermaid
+flowchart TD
+    subgraph PIPELINE["github_issue_automation Pipeline"]
+        direction TB
+        
+        %% Phase nodes
+        FETCH["Fetch Issues\n(issue_fetcher)"]
+        PLAN["Analyze & Plan\n(issue_planner)"]
+        RESEARCH["Research Best Practices\n(issue_researcher)"]
+        IMPLEMENT["Implement Changes\n(issue_worker)"]
+        REVIEW["Code Review\n(issue_critic)"]
+        REFINER["Refine (max 2 rounds)\n(issue_worker)"]
+        OPTIMIZE["Optimize Performance\n(issue_optimizer)"]
+        VERIFY["Verify (build/test/lint)\n(issue_tester)"]
+        FIX["Fix Failures (max 2 rounds)\n(issue_worker)"]
+        AGGREGATE["Aggregate & Test\n(issue_aggregator)"]
+        ACCEPT["Acceptance Check\n(issue_acceptor)"]
+        PR["Create PR\n(pr_creator)"]
+        
+        %% Decision nodes
+        REVIEW_OK{"Score >= 8.0?"}
+        VERIFY_OK{"Tests pass?"}
+        ACCEPT_OK{"Deliverable OK?"}
+        DELIVERY{"delivery.mode"}
+        
+        %% Stop rules
+        STOP_FIXED["Stop: Issue already fixed"]
+        STOP_NOTEST["Stop: No test setup"]
+        STOP_WIDE["Stop: >15 files changed"]
+        
+        %% Flow
+        FETCH --> PLAN
+        PLAN --> RESEARCH
+        RESEARCH --> IMPLEMENT
+        IMPLEMENT --> REVIEW
+        REVIEW --> REVIEW_OK
+        REVIEW_OK -- "No" --> REFINER
+        REFINER --> IMPLEMENT
+        REVIEW_OK -- "Yes" --> OPTIMIZE
+        OPTIMIZE --> VERIFY
+        VERIFY --> VERIFY_OK
+        VERIFY_OK -- "No" --> FIX
+        FIX --> VERIFY
+        VERIFY_OK -- "Yes" --> AGGREGATE
+        AGGREGATE --> ACCEPT
+        ACCEPT --> ACCEPT_OK
+        ACCEPT_OK -- "No" --> REFINER
+        ACCEPT_OK -- "Yes" --> DELIVERY
+        DELIVERY -- "pull-request" --> PR
+        DELIVERY -- "working-tree" --> STOP_WORKING["Commit to working tree\n(stop before push)"]
+        
+        %% Stop rules from verification
+        FETCH -->|already closed| STOP_FIXED
+        AGGREGATE -->|no test setup| STOP_NOTEST
+        AGGREGATE -->|>15 files| STOP_WIDE
+        
+        %% Guard validation after each wave
+        RESEARCH -.->|WaveGuard| RESEARCH
+        IMPLEMENT -.->|WaveGuard| IMPLEMENT
+        OPTIMIZE -.->|WaveGuard| OPTIMIZE
+        VERIFY -.->|WaveGuard| VERIFY
+        ACCEPT -.->|AcceptanceGuard| ACCEPT
+    end
+    
+    style FETCH fill:#e1f5fe
+    style PLAN fill:#e8f5e9
+    style RESEARCH fill:#fff3e0
+    style IMPLEMENT fill:#fce4ec
+    style REVIEW fill:#f3e5f5
+    style OPTIMIZE fill:#e0f2f1
+    style VERIFY fill:#fff8e1
+    style AGGREGATE fill:#e8eaf6
+    style ACCEPT fill:#f1f8e9
+    style PR fill:#c8e6c9
+    style STOP_FIXED fill:#ffcdd2
+    style STOP_NOTEST fill:#ffcdd2
+    style STOP_WIDE fill:#ffcdd2
+    style STOP_WORKING fill:#ffe0b2
 ```
 
 ## Configuration
@@ -270,7 +325,7 @@ Every pipeline wave is validated:
 - **Contract Validation** - Each phase must return required JSON fields
 - **File Changes** - Implementation phases must actually modify files
 - **Test Execution** - Verification phase must run commands
-- **Approval Threshold** - Code review must score ≥ 8.0
+- **Approval Threshold** - Code review must score >= 8.0
 - **Bounded Retries** - Max 2 retries per wave, then escalate
 
 The wave reports are written to
